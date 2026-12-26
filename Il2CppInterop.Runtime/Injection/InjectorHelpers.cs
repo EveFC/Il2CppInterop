@@ -24,10 +24,13 @@ namespace Il2CppInterop.Runtime.Injection
         internal static Assembly Il2CppMscorlib = typeof(Il2CppSystem.Type).Assembly;
         internal static INativeAssemblyStruct InjectedAssembly;
         internal static INativeImageStruct InjectedImage;
-        internal static ProcessModule Il2CppModule = Process.GetCurrentProcess()
+
+        // Android's 16 KiB compatibility loader can map libil2cpp.so anonymously.
+        // Module metadata is optional for diagnostics. Exports use the native handle below.
+        internal static readonly ProcessModule? Il2CppModule = Process.GetCurrentProcess()
             .Modules.OfType<ProcessModule>()
-            .Last(x => x.ModuleName is "libil2cpp.so" or "GameAssembly.dylib" or "GameAssembly.so" or "UserAssembly.dll"
-                       || string.Equals(x.ModuleName, "GameAssembly.dll", StringComparison.OrdinalIgnoreCase));
+            .LastOrDefault(x => x.ModuleName is "libil2cpp.so" or "GameAssembly.dylib" or "GameAssembly.so" or "UserAssembly.dll"
+                                || string.Equals(x.ModuleName, "GameAssembly.dll", StringComparison.OrdinalIgnoreCase));
 
         internal static IntPtr Il2CppHandle = NativeLibrary.Load("libil2cpp.so", typeof(InjectorHelpers).Assembly, null);
 
@@ -105,7 +108,7 @@ namespace Il2CppInterop.Runtime.Injection
         {
             if (!TryGetIl2CppExport(name, out var address))
             {
-                throw new NotSupportedException($"Couldn't find {name} in {Il2CppModule.ModuleName}'s exports");
+                throw new NotSupportedException($"Couldn't find {name} in {Il2CppModule?.ModuleName ?? "libil2cpp.so"}'s exports");
             }
 
             return address;
@@ -174,7 +177,9 @@ namespace Il2CppInterop.Runtime.Injection
                     return classInit;
                 }
 
-                Logger.Instance.LogTrace("GameAssembly.dll: 0x{Il2CppModuleAddress}", Il2CppModule.BaseAddress.ToInt64().ToString("X2"));
+                if (Il2CppModule != null)
+                    Logger.Instance.LogTrace("{Module}: 0x{Il2CppModuleAddress}", Il2CppModule.ModuleName, Il2CppModule.BaseAddress.ToInt64().ToString("X2"));
+
                 throw new NotSupportedException("Failed to use signature for Class::Init and a substitute cannot be found, please create an issue and report your unity version & game");
             }
             nint pClassInit = GetClassInitSubstitute();
