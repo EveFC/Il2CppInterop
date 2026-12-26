@@ -1,4 +1,5 @@
 ﻿using AsmResolver.DotNet;
+using Il2CppInterop.Generator.Extensions;
 
 namespace Il2CppInterop.Generator.Utils;
 
@@ -53,7 +54,7 @@ public static class UnityFunctionDetector
         {
             if (s_unityBehaviourBaseTypes.Contains(type.Name ?? string.Empty) && IsUnityAssembly(type))
                 return true;
-            type = type.BaseType?.Resolve();
+            type = type.BaseType?.ResolveInContextOrNull();
         }
 
         return false;

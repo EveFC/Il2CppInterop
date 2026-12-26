@@ -28,9 +28,12 @@
 
   <ItemGroup>
     <Folder Include="Libs" />
+    <!-- The ARM64 runtime uses Disarm. The desktop signature scanner depends on Windows-only TerraFX. -->
+    <Compile Remove="MemoryUtils.cs" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="AssetRipper.Primitives" Version="3.2.0" />
     <PackageReference Include="PolySharp" Version="1.14.1">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

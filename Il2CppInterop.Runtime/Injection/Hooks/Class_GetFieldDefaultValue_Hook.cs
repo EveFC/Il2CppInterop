@@ -66,7 +66,19 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
                 var getStaticFieldValue = XrefScannerLowLevel.JumpTargets(getStaticFieldValueAPI).First();
                 Logger.Instance.LogTrace("Field::StaticGetValue: 0x{GetStaticFieldValueAddress}", getStaticFieldValue.ToInt64().ToString("X2"));
 
-                var getStaticFieldValueInternal = XrefScannerLowLevel.JumpTargets(getStaticFieldValue).Last();
+                var getStaticFieldValueTargets = XrefScannerLowLevel.JumpTargets(getStaticFieldValue).ToList();
+
+                // On Unity 6000.3+ Field::GetDefaultFieldValue is inlined into Field::StaticGetValue, so the code before the first
+                // 'retn' is only the literal field path: Class::GetDefaultFieldValue followed by BlobReader::GetConstantValueFromBlob.
+                // Treating the last target as Field::StaticGetValueInternal would hook the middle of the blob reader instead.
+                var unityVersion = Il2CppInteropRuntime.Instance.UnityVersion;
+                if (getStaticFieldValueTargets.Count == 2 && (unityVersion.Major > 6000 || (unityVersion.Major == 6000 && unityVersion.Minor >= 3)))
+                {
+                    Logger.Instance.LogTrace("Field::GetDefaultFieldValue is inlined into Field::StaticGetValue");
+                    return getStaticFieldValueTargets[0];
+                }
+
+                var getStaticFieldValueInternal = getStaticFieldValueTargets[^1];
                 Logger.Instance.LogTrace("Field::StaticGetValueInternal: 0x{GetStaticFieldValueInternalAddress}", getStaticFieldValueInternal.ToInt64().ToString("X2"));
 
                 var getStaticFieldValueInternalTargets = XrefScannerLowLevel.JumpTargets(getStaticFieldValueInternal).ToArray();
