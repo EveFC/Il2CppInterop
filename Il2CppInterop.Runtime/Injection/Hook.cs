@@ -40,9 +40,7 @@ namespace Il2CppInterop.Runtime.Injection
 
                 Logger.Instance.LogTrace("{MethodName} found: 0x{MethodPtr}", TargetMethodName, methodPtr.ToInt64().ToString("X2"));
 
-                _detour = GetDetour();
-                Detour.Apply(methodPtr, _detour, out _original);
-                _method = Marshal.GetDelegateForFunctionPointer<T>(methodPtr);
+                ApplyDetour(methodPtr);
                 _isApplied = true;
             }
             catch (Exception ex)
@@ -50,6 +48,13 @@ namespace Il2CppInterop.Runtime.Injection
                 TargetMethodNotFound();
                 Logger.Instance.LogError(ex.ToString());
             }
+        }
+
+        protected virtual void ApplyDetour(IntPtr methodPtr)
+        {
+            _detour = GetDetour();
+            Detour.Apply(methodPtr, _detour, out _original);
+            _method = Marshal.GetDelegateForFunctionPointer<T>(methodPtr);
         }
     }
 }

@@ -8,7 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Disarm" Version="2022.1.0-master.57" />
+    <!-- Keep in sync with Cpp2IL.Core. Arm64Mnemonic values are compiled into the scanner. -->
+    <PackageReference Include="Disarm" Version="2022.1.0-master.117" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.1" />
     <PackageReference Include="System.Net.Http" Version="4.3.4" />
   </ItemGroup>

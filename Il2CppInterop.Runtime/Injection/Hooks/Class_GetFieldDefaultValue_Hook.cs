@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Linq;
 using System.Runtime.InteropServices;
+using Disarm;
+using Disarm.InternalDisassembly;
 using Il2CppInterop.Common;
 using Il2CppInterop.Common.Extensions;
 using Il2CppInterop.Common.XrefScans;
@@ -33,6 +35,54 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
             return Original(field, out type);
         }
 
+        // Android's Field::StaticGetValue can tail-call both StaticGetValueInternal
+        // and Field::GetDefaultFieldValue. A linear scan to RET crosses function boundaries.
+        internal static nint FindArm64LiteralGetter(nint address)
+        {
+            static Arm64Instruction Read(nint pc) =>
+                Disassembler.Disassemble((byte*)pc, 4, (ulong)pc, Disassembler.Options.IgnoreErrors).First();
+
+            var literal = false;
+            var hasTypeOut = false;
+            Arm64Instruction previous = default;
+            for (var remaining = 64; address != 0 && remaining > 0; remaining--)
+            {
+                var instruction = Read(address);
+                address += 4;
+                switch (instruction.Mnemonic)
+                {
+                    case Arm64Mnemonic.RET or Arm64Mnemonic.BR or Arm64Mnemonic.BLR:
+                        return 0;
+                    case Arm64Mnemonic.B when instruction.MnemonicConditionCode == Arm64ConditionCode.NONE:
+                        address = (nint)instruction.BranchTarget;
+                        break;
+                    case Arm64Mnemonic.TBNZ or Arm64Mnemonic.TBZ
+                        when !literal && instruction.Op1Imm == 6 &&
+                             previous.Mnemonic is Arm64Mnemonic.LDRB or Arm64Mnemonic.LDR &&
+                             previous.MemOffset == 8 && previous.Op0Reg == instruction.Op0Reg:
+                        // Il2CppType::attrs & FIELD_ATTRIBUTE_LITERAL (0x40).
+                        literal = true;
+                        if (instruction.Mnemonic == Arm64Mnemonic.TBNZ)
+                            address = (nint)instruction.Address + (nint)instruction.Op2Imm;
+                        break;
+                    case Arm64Mnemonic.ADD when literal && instruction.Op0Reg == Arm64Register.X1 &&
+                                               instruction.Op1Reg == Arm64Register.X31:
+                        // The second argument is the address of a local Il2CppType*.
+                        hasTypeOut = true;
+                        break;
+                    case Arm64Mnemonic.BL when literal:
+                        if (!hasTypeOut) return 0;
+                        var target = (nint)instruction.BranchTarget;
+                        var first = Read(target);
+                        // Avoid installing a detour over a one-instruction forwarding stub.
+                        return first.Mnemonic == Arm64Mnemonic.B && first.MnemonicConditionCode == Arm64ConditionCode.NONE
+                            ? (nint)first.BranchTarget : target;
+                }
+                previous = instruction;
+            }
+            return 0;
+        }
+
         private static nint FindClassGetFieldDefaultValueXref(bool forceICallMethod = false)
         {
             nint classGetDefaultFieldValue = 0;
@@ -62,6 +112,12 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
             {
                 var getStaticFieldValueAPI = InjectorHelpers.GetIl2CppExport(nameof(IL2CPP.il2cpp_field_static_get_value));
                 Logger.Instance.LogTrace("il2cpp_field_static_get_value: 0x{GetStaticFieldValueApiAddress}", getStaticFieldValueAPI.ToInt64().ToString("X2"));
+
+                if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+                {
+                    var getter = FindArm64LiteralGetter(getStaticFieldValueAPI);
+                    if (getter != 0) return getter;
+                }
 
                 var getStaticFieldValue = XrefScannerLowLevel.JumpTargets(getStaticFieldValueAPI).First();
                 Logger.Instance.LogTrace("Field::StaticGetValue: 0x{GetStaticFieldValueAddress}", getStaticFieldValue.ToInt64().ToString("X2"));
