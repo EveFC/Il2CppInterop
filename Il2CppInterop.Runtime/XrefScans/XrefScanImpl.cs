@@ -2,32 +2,39 @@
 using System.Linq;
 using System.Runtime.InteropServices;
 using Il2CppInterop.Common.XrefScans;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
-using Il2CppSystem.Reflection;
-using BindingFlags = System.Reflection.BindingFlags;
 
 namespace Il2CppInterop.Runtime.XrefScans;
 
 internal class XrefScanImpl : IXrefScannerImpl
 {
-    private static Func<AppDomain, Il2CppReferenceArray<Assembly>>? getAssemblies;
-
     public unsafe (XrefScanUtil.InitMetadataForMethod, IntPtr)? GetMetadataResolver()
     {
-        getAssemblies ??=
-            typeof(AppDomain).GetMethod("GetAssemblies", BindingFlags.Public | BindingFlags.Static)
-                    ?.CreateDelegate(typeof(Func<AppDomain, Il2CppReferenceArray<Assembly>>)) as
-                Func<AppDomain, Il2CppReferenceArray<Assembly>>;
+        IntPtr nativeMethodInfo;
+        try
+        {
+            // Resolve UnityEngine.Object's static constructor directly in the IL2CPP domain.
+            var image = IL2CPP.GetIl2CppImage("UnityEngine.CoreModule.dll");
+            if (image == IntPtr.Zero) return null;
 
-        var unityObjectCctor = getAssemblies(AppDomain.CurrentDomain)
-            .Single(it => it.GetName().Name == "UnityEngine.CoreModule").GetType("UnityEngine.Object")
-            .GetConstructors(Il2CppSystem.Reflection.BindingFlags.Static |
-                             Il2CppSystem.Reflection.BindingFlags.NonPublic).Single();
-        var nativeMethodInfo = IL2CPP.il2cpp_method_get_from_reflection(unityObjectCctor.Pointer);
-        var ourMetadataInitForMethodPointer = XrefScannerLowLevel.JumpTargets(*(IntPtr*)nativeMethodInfo).First();
-        var ourMetadataInitForMethodDelegate =
-            Marshal.GetDelegateForFunctionPointer<XrefScanUtil.InitMetadataForMethod>(ourMetadataInitForMethodPointer);
-        return (ourMetadataInitForMethodDelegate, ourMetadataInitForMethodPointer);
+            var unityObject = IL2CPP.il2cpp_class_from_name(image, "UnityEngine", "Object");
+            if (unityObject == IntPtr.Zero) return null;
+
+            nativeMethodInfo = IL2CPP.il2cpp_class_get_method_from_name(unityObject, ".cctor", 0);
+            if (nativeMethodInfo == IntPtr.Zero) return null;
+        }
+        catch (Exception ex) when (ex.GetBaseException() is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // IL2CPP's type initializer can wrap a missing library or export. Scanning can continue without metadata.
+            return null;
+        }
+
+        var codeStart = *(IntPtr*)nativeMethodInfo;
+        if (codeStart == IntPtr.Zero) return null;
+
+        var target = XrefScannerLowLevel.JumpTargets(codeStart).FirstOrDefault();
+        if (target == IntPtr.Zero) return null;
+
+        return (Marshal.GetDelegateForFunctionPointer<XrefScanUtil.InitMetadataForMethod>(target), target);
     }
 
     public bool XrefGlobalClassFilter(IntPtr movTarget)

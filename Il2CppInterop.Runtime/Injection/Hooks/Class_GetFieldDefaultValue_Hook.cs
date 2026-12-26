@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using Disarm;
 using Disarm.InternalDisassembly;
 using Il2CppInterop.Common;
-using Il2CppInterop.Common.Extensions;
 using Il2CppInterop.Common.XrefScans;
 using Il2CppInterop.Runtime.Runtime;
 using Il2CppInterop.Runtime.Runtime.VersionSpecific.Class;
@@ -89,24 +88,28 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
             if (forceICallMethod)
             {
                 // MonoField isn't present on 2021.2.0+
-                var monoFieldType = InjectorHelpers.Il2CppMscorlib.GetTypesSafe().SingleOrDefault((x) => x.Name is "MonoField");
-                if (monoFieldType == null)
-                    throw new Exception($"Unity {Il2CppInteropRuntime.Instance.UnityVersion} is not supported at the moment: MonoField isn't present in Il2Cppmscorlib.dll for unity version, unable to fetch icall");
+                var getValueInternal = InjectorHelpers.Il2CppMscorlib.GetType("Il2CppSystem.Reflection.MonoField")
+                    ?.GetMethod(nameof(Il2CppSystem.Reflection.MonoField.GetValueInternal), new[] { typeof(Il2CppSystem.Object) });
+                if (getValueInternal == null) return 0;
 
-                var monoFieldGetValueInternalThunk = InjectorHelpers.GetIl2CppMethodPointer(monoFieldType.GetMethod(nameof(Il2CppSystem.Reflection.MonoField.GetValueInternal)));
+                var monoFieldGetValueInternalThunk = InjectorHelpers.GetIl2CppMethodPointer(getValueInternal);
+                if (monoFieldGetValueInternalThunk == 0) return 0;
                 Logger.Instance.LogTrace("Il2CppSystem.Reflection.MonoField::thunk_GetValueInternal: 0x{MonoFieldGetValueInternalThunkAddress}", monoFieldGetValueInternalThunk.ToInt64().ToString("X2"));
 
-                var monoFieldGetValueInternal = XrefScannerLowLevel.JumpTargets(monoFieldGetValueInternalThunk).First();
+                var monoFieldGetValueInternal = XrefScannerLowLevel.JumpTargets(monoFieldGetValueInternalThunk).FirstOrDefault();
+                if (monoFieldGetValueInternal == 0) return 0;
                 Logger.Instance.LogTrace("Il2CppSystem.Reflection.MonoField::GetValueInternal: 0x{MonoFieldGetValueInternalAddress}", monoFieldGetValueInternal.ToInt64().ToString("X2"));
 
                 // Field::GetValueObject could be inlined with Field::GetValueObjectForThread
-                var fieldGetValueObject = XrefScannerLowLevel.JumpTargets(monoFieldGetValueInternal).First();
+                var fieldGetValueObject = XrefScannerLowLevel.JumpTargets(monoFieldGetValueInternal).FirstOrDefault();
+                if (fieldGetValueObject == 0) return 0;
                 Logger.Instance.LogTrace("Field::GetValueObject: 0x{FieldGetValueObjectAddress}", fieldGetValueObject.ToInt64().ToString("X2"));
 
-                var fieldGetValueObjectForThread = XrefScannerLowLevel.JumpTargets(fieldGetValueObject).Last();
+                var fieldGetValueObjectForThread = XrefScannerLowLevel.JumpTargets(fieldGetValueObject).LastOrDefault();
+                if (fieldGetValueObjectForThread == 0) return 0;
                 Logger.Instance.LogTrace("Field::GetValueObjectForThread: 0x{FieldGetValueObjectForThreadAddress}", fieldGetValueObjectForThread.ToInt64().ToString("X2"));
 
-                classGetDefaultFieldValue = XrefScannerLowLevel.JumpTargets(fieldGetValueObjectForThread).ElementAt(2);
+                classGetDefaultFieldValue = XrefScannerLowLevel.JumpTargets(fieldGetValueObjectForThread).ElementAtOrDefault(2);
             }
             else
             {

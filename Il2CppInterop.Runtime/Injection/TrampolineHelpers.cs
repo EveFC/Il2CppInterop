@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using Il2CppInterop.Runtime.InteropTypes;
+using Il2CppInterop.Runtime.Runtime;
 
 namespace Il2CppInterop.Runtime.Injection;
 
@@ -26,6 +27,21 @@ internal static class TrampolineHelpers
 
         var type = tb.CreateType();
         return _fixedStructCache[size] = type;
+    }
+
+    internal static void EmitLoadCallbackTarget(ILGenerator body, Label endOfTry)
+    {
+        body.Emit(OpCodes.Ldarg_0);
+        body.Emit(OpCodes.Call,
+            typeof(ClassInjectorBase).GetMethod(nameof(ClassInjectorBase.GetMonoObjectFromIl2CppPointer))!);
+
+        // Skip callbacks with no managed target and use the trampoline's default return value.
+        var hasTarget = body.DefineLabel();
+        body.Emit(OpCodes.Dup);
+        body.Emit(OpCodes.Brtrue_S, hasTarget);
+        body.Emit(OpCodes.Pop);
+        body.Emit(OpCodes.Leave, endOfTry);
+        body.MarkLabel(hasTarget);
     }
 
     internal static Type NativeType(this Type managedType)

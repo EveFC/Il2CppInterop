@@ -10,16 +10,15 @@ internal struct InjectedClassData
 
 public static class ClassInjectorBase
 {
-    public static object GetMonoObjectFromIl2CppPointer(IntPtr pointer)
+    public static object? GetMonoObjectFromIl2CppPointer(IntPtr pointer)
     {
+        if (pointer == IntPtr.Zero) return null;
+
         var gcHandle = GetGcHandlePtrFromIl2CppObject(pointer);
-
-        if (gcHandle == IntPtr.Zero) // The Garbage collector handle might return a null pointer
-        {
+        if (gcHandle == IntPtr.Zero)
             gcHandle = FallbackGetGcHandlePtrFromIl2CppDelegateMTarget(pointer);
-        }
 
-        return GCHandle.FromIntPtr(gcHandle).Target;
+        return gcHandle == IntPtr.Zero ? null : GCHandle.FromIntPtr(gcHandle).Target;
     }
 
     /// <summary>
@@ -30,9 +29,9 @@ public static class ClassInjectorBase
     {
         if (IL2CPP.il2cpp_class_is_assignable_from(Il2CppClassPointerStore<Il2CppSystem.MulticastDelegate>.NativeClassPtr, IL2CPP.il2cpp_object_get_class(pointer)))
         {
-            var delegateObject = new Il2CppSystem.Delegate(pointer);
-            if (delegateObject.m_target != null && delegateObject.m_target.Pointer != IntPtr.Zero)
-                return GetGcHandlePtrFromIl2CppObject(delegateObject.m_target.Pointer);
+            var target = new Il2CppSystem.Delegate(pointer).m_target;
+            if (target != null && target.Pointer != IntPtr.Zero)
+                return GetGcHandlePtrFromIl2CppObject(target.Pointer);
         }
         return IntPtr.Zero;
     }

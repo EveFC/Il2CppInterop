@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using Il2CppInterop.Common.Attributes;
 using Il2CppInterop.Runtime.Attributes;
@@ -64,9 +63,14 @@ public static class Il2CppClassPointerStore<T>
         }
 
         if (targetType.IsPrimitive || targetType == typeof(string))
-            RuntimeHelpers.RunClassConstructor(AppDomain.CurrentDomain.GetAssemblies()
-                .Single(it => it.GetName().Name == "Il2Cppmscorlib").GetType("Il2Cpp" + targetType.FullName)
-                .TypeHandle);
+        {
+            var proxyAssembly = typeof(Il2CppSystem.Object).Assembly;
+            var proxyName = "Il2Cpp" + targetType.FullName;
+            var proxyType = proxyAssembly.GetType(proxyName)
+                ?? throw new TypeLoadException($"Required proxy type '{proxyName}' is missing from '{proxyAssembly.FullName}'.");
+
+            RuntimeHelpers.RunClassConstructor(proxyType.TypeHandle);
+        }
 
         foreach (var customAttribute in targetType.CustomAttributes)
         {

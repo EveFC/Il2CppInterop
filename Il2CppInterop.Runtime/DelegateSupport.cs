@@ -129,11 +129,9 @@ public static class DelegateSupport
             typeof(DelegateSupport), true);
         var bodyBuilder = trampoline.GetILGenerator();
 
-        var tryLabel = bodyBuilder.BeginExceptionBlock();
+        var endOfTry = bodyBuilder.BeginExceptionBlock();
 
-        bodyBuilder.Emit(OpCodes.Ldarg_0);
-        bodyBuilder.Emit(OpCodes.Call,
-            typeof(ClassInjectorBase).GetMethod(nameof(ClassInjectorBase.GetMonoObjectFromIl2CppPointer))!);
+        TrampolineHelpers.EmitLoadCallbackTarget(bodyBuilder, endOfTry);
         bodyBuilder.Emit(OpCodes.Castclass, typeof(Il2CppToMonoDelegateReference));
         bodyBuilder.Emit(OpCodes.Ldfld,
             typeof(Il2CppToMonoDelegateReference).GetField(nameof(Il2CppToMonoDelegateReference.ReferencedDelegate)));

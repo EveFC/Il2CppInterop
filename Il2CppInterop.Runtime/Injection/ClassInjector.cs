@@ -991,11 +991,9 @@ public static unsafe partial class ClassInjector
 
         var body = method.GetILGenerator();
 
-        body.BeginExceptionBlock();
+        var endOfTry = body.BeginExceptionBlock();
 
-        body.Emit(OpCodes.Ldarg_0);
-        body.Emit(OpCodes.Call,
-            typeof(ClassInjectorBase).GetMethod(nameof(ClassInjectorBase.GetMonoObjectFromIl2CppPointer))!);
+        TrampolineHelpers.EmitLoadCallbackTarget(body, endOfTry);
         body.Emit(OpCodes.Castclass, monoMethod.DeclaringType);
 
         var indirectVariables = new LocalBuilder[managedParameters.Length];
