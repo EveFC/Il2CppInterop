@@ -218,7 +218,28 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
         return dmd;
     }
 
-    // Tries to guess whether a function needs a return buffer for the return struct, in all cases except win64 it's undefined behaviour
+    // AAPCS64 returns small, non-floating-point aggregates in X0 or X0:X1.
+    // Use a blittable return signature so the reverse P/Invoke stub fills both registers.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Arm64RegisterPair
+    {
+        public ulong X0;
+        public ulong X1;
+    }
+
+    private static T UnboxRegisterReturn<T>(Il2CppObjectBase value, int size) where T : unmanaged
+    {
+        T result = default;
+        if (value == null)
+            return result;
+
+        // Copy only the payload, including for sizes smaller than a full register.
+        var payload = IL2CPP.il2cpp_object_unbox(value.Pointer);
+        Buffer.MemoryCopy(payload.ToPointer(), &result, sizeof(T), size);
+        GC.KeepAlive(value);
+        return result;
+    }
+
     private static bool IsReturnBufferNeeded(int size)
     {
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -256,6 +277,12 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
         }
 
         var hasReturnBuffer = isReturnValueType && IsReturnBufferNeeded(returnSize);
+        var arm64RegisterReturn = isReturnValueType && !hasReturnBuffer &&
+                                  PlatformDetection.Architecture == ArchitectureKind.Arm64 &&
+                                  !RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (arm64RegisterReturn)
+            unmanagedReturnType = returnSize <= sizeof(ulong) ? typeof(ulong) : typeof(Arm64RegisterPair);
+
         var firstParamReturnBuffer = false;
         specialReturnBuffer = false;
 
@@ -338,11 +365,19 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
         // Run the managed method
         il.Emit(OpCodes.Call, targetManagedMethodInfo);
 
-        // Store the managed return type temporarily (if there was one)
+        // Unbox inside the exception handler. A boxed IL2CPP value is a managed
+        // reference, but returning its pointer would replace the first field with the box.
         LocalBuilder managedReturnVariable = null;
         if (managedReturnType != typeof(void))
         {
-            managedReturnVariable = il.DeclareLocal(managedReturnType);
+            if (arm64RegisterReturn)
+            {
+                il.Emit(OpCodes.Ldc_I4, returnSize);
+                il.Emit(OpCodes.Call, AccessTools.Method(typeof(Il2CppDetourMethodPatcher),
+                    nameof(UnboxRegisterReturn)).MakeGenericMethod(unmanagedReturnType));
+            }
+
+            managedReturnVariable = il.DeclareLocal(arm64RegisterReturn ? unmanagedReturnType : managedReturnType);
             il.Emit(OpCodes.Stloc, managedReturnVariable);
         }
 
@@ -402,7 +437,8 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
             else
             {
                 il.Emit(OpCodes.Ldloc, managedReturnVariable);
-                EmitConvertManagedTypeToIL2CPP(il, managedReturnType);
+                if (!arm64RegisterReturn)
+                    EmitConvertManagedTypeToIL2CPP(il, managedReturnType);
             }
         }
 
