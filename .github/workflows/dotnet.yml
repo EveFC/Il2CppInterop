@@ -2,6 +2,9 @@ name: .NET
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     # Prevent running workflow twice on a PR from a non-fork
@@ -9,9 +12,13 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name
 
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Ensure ICU is available for .NET
         run: bash .github/scripts/ensure-icu.sh
@@ -26,31 +33,51 @@ jobs:
         with:
           version: 0.13.0
 
-      - name: Extract Release Version
-        id: get_version
+      - name: Build and pack
+        id: pack
         shell: bash
         run: |
-          if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
-            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          version_tag='^v([0-9]+\.[0-9]+\.[0-9]+)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME =~ $version_tag ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            args=(--build_version="${BASH_REMATCH[1]}")
+            if [[ -n ${BASH_REMATCH[3]} ]]; then
+              args+=(--build_tag="${BASH_REMATCH[3]}")
+            fi
           else
-            echo "build_tag=ci.star.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            args=(--build_tag="ci.star.$GITHUB_RUN_NUMBER")
           fi
-
-      - name: Build
-        run: ./build.sh --target=Pack --build_version ${{ steps.get_version.outputs.version }} --build_tag ${{ steps.get_version.outputs.build_tag }}
+          ./build.sh --target=Pack "${args[@]}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
+          name: Il2CppInterop
           path: |
-                ./bin/zip/*.zip
-                ./bin/NuGet/*.nupkg
+            ./bin/zip/*.zip
+            ./bin/NuGet/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.server_url == 'https://github.com' && github.event_name == 'push' &&
+      github.event.deleted == false && needs.build.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
           name: Il2CppInterop
 
-      - name: Publish a release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: ./bin/zip/*.zip
+      - name: Publish the module ZIPs and NuGet packages
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp zip/*.zip NuGet/*.nupkg .
+          sha256sum *.zip *.nupkg > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip *.nupkg SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "Il2CppInterop $GITHUB_REF_NAME" --generate-notes \
+            --notes "Built from $GITHUB_SHA."
