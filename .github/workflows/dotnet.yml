@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           version_tag='^v([0-9]+\.[0-9]+\.[0-9]+)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
-          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME =~ $version_tag ]]; then
+          if [[ $GITHUB_REF == refs/tags/* && $GITHUB_REF_NAME =~ $version_tag ]]; then
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
             args=(--build_version="${BASH_REMATCH[1]}")
             if [[ -n ${BASH_REMATCH[3]} ]]; then
@@ -61,23 +61,45 @@ jobs:
   publish:
     needs: build
     if: >-
-      github.server_url == 'https://github.com' && github.event_name == 'push' &&
-      github.event.deleted == false && needs.build.outputs.version != ''
+      github.event_name == 'push' && !github.event.deleted &&
+      startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        if: github.server_url != 'https://github.com'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
       - uses: actions/download-artifact@v8
         with:
           name: Il2CppInterop
+          path: dist
 
-      - name: Publish the module ZIPs and NuGet packages
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Collect the module ZIPs and NuGet packages
+        working-directory: dist
         run: |
           cp zip/*.zip NuGet/*.nupkg .
           sha256sum *.zip *.nupkg > SHA256SUMS.txt
+
+      - name: Publish the GitHub prerelease
+        if: github.server_url == 'https://github.com'
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release create "$GITHUB_REF_NAME" *.zip *.nupkg SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "Il2CppInterop $GITHUB_REF_NAME" --generate-notes \
             --notes "Built from $GITHUB_SHA."
+
+      - name: Publish the Gitea prerelease
+        if: github.server_url != 'https://github.com'
+        working-directory: dist
+        env:
+          GITEA_TOKEN: ${{ github.token }}
+        run: |
+          bash ../.github/scripts/publish-gitea.sh "Il2CppInterop $GITHUB_REF_NAME" \
+            "Built from $GITHUB_SHA." *.zip *.nupkg SHA256SUMS.txt
